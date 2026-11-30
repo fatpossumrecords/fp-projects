@@ -129,7 +129,7 @@
           initialView: 'dayGridMonth', initialDate: ui.anchor, headerToolbar: false, height: 'auto', firstDay: 1,
           editable: FP.canWrite(), dayMaxEvents: 5,
           events: [
-            ...posts.map(x => ({ id: x.id, title: `${allPosted(x) ? '✓ ' : ''}${x.time ? x.time + ' ' : ''}${ui.artist ? '' : x.artist + ' · '}${x.platforms.map(abbr).join('/')}${x.post_type ? ' · ' + x.post_type : ''}`,
+            ...posts.map(x => ({ id: x.id, title: `${allPosted(x) ? '✓ ' : ''}${String(x.notes || '').trim() ? '⚠️ ' : ''}${x.time ? x.time + ' ' : ''}${ui.artist ? '' : x.artist + ' · '}${x.platforms.map(abbr).join('/')}${x.post_type ? ' · ' + x.post_type : ''}`,
               start: x.date, allDay: true, backgroundColor: FP.artistColor(x.artist), borderColor: FP.artistColor(x.artist), classNames: allPosted(x) ? ['posted'] : [] })),
             ...Object.entries(marks).flatMap(([d, ms]) => ms.filter(m => !m.cls).map(m => ({ title: m.text, start: d, allDay: true, display: 'background', backgroundColor: '#e8c4c0' }))),
           ],
@@ -163,6 +163,7 @@
           <span class="spacer"></span>${statusOrDone(x)}${FP.canWrite() ? '<button class="btn-ghost btn-sm p-edit" data-edit title="Edit post">✎</button>' : ''}</div>
         ${x.platforms.length ? `<div class="chips" style="margin-top:4px">${x.platforms.map(p => `<span class="chip${x.posted[p] ? ' done' : ''}">${x.posted[p] ? '✓ ' : ''}${esc(big ? p : abbr(p))}</span>`).join('')}</div>` : ''}
         ${x.post_type ? `<div style="font-weight:600;margin-top:3px">${esc(x.post_type)}</div>` : ''}
+        ${String(x.notes || '').trim() ? `<div class="p-note" title="${esc(x.notes.trim())}">⚠️ ${esc(x.notes.trim())}</div>` : ''}
         ${x.caption ? `<div class="p-cap">${esc(x.caption)}</div>` : ''}
       </div>`;
     }
@@ -222,6 +223,10 @@
   // jump to each platform, and tick each one off.
   const PROFILE_KEY = { Instagram: 'instagram', TikTok: 'tiktok', Facebook: 'facebook', 'X / Twitter': 'twitter', YouTube: 'youtube', SoundCloud: 'soundcloud', Bandcamp: 'bandcamp' };
 
+  // Internal note, shown first and loud so whoever posts reads it before anything else.
+  const noteBox = x => String(x.notes || '').trim() ? `<div class="post-note" role="alert"><span class="pn-icon">⚠️</span>
+    <div><div class="pn-label">Read before posting</div><div class="pn-text">${esc(x.notes.trim())}</div></div></div>` : '';
+
   function openPoster(x, after) {
     norm(x);
     const w = FP.canWrite();
@@ -237,6 +242,7 @@
       const done = allPosted(x);
       box.innerHTML = `
         <div class="meta">${FP.fmtDate(x.date, { weekday: 'long', month: 'long', day: 'numeric' })}${x.time ? ' · ' + esc(x.time) : ''} ${statusOrDone(x)}${x.owner ? ` · ${esc(x.owner)}` : ''}</div>
+        ${noteBox(x)}
         ${x.caption ? `<div class="cap">${esc(x.caption)}</div>
           <div class="actions"><button class="btn-primary btn-lg" data-copy-cap>Copy caption</button></div>` : '<p class="hint">No caption written yet.</p>'}
         <div class="actions">
@@ -254,7 +260,6 @@
             </div>`;
           }).join('') : '<p class="hint">No platforms picked for this post.</p>'}
         </div>
-        ${x.notes ? `<div class="hint"><b>Notes:</b> ${esc(x.notes)}</div>` : ''}
         <div class="actions" style="border-top:1px solid var(--border);padding-top:14px">
           ${w ? `<button class="btn btn-lg" data-edit>✎ Edit</button>
             <button class="btn-lg ${done ? 'btn' : 'btn-primary'}" data-all>${done ? 'Completed ✓ (undo)' : 'Mark completed'}</button>` : ''}
@@ -309,10 +314,11 @@
         ${FP.field('Type', `<select name="post_type">${FP.options(FP.list('post_types'), x.post_type)}</select>`)}
         ${FP.field('Status', `<select name="status">${FP.options(FP.list('post_statuses'), x.status, { blank: false })}</select>`)}
         ${FP.field('Owner', `<select name="owner">${FP.options(FP.userNames(), x.owner ?? (isNew ? FP.state.me.name : ''))}</select>`)}
+        <div class="field wide"><label>⚠️ Note for whoever posts <span class="hint">(internal; shown first and highlighted when they open the post)</span></label>
+          <textarea name="notes" rows="2" placeholder="e.g. Don't post before the embargo lifts at 9am ET · Tag the director">${esc(x.notes)}</textarea></div>
         ${FP.field('Caption / copy', `<textarea name="caption" rows="5">${esc(x.caption)}</textarea>`, 'wide')}
         <div class="field wide"><label>Asset link${w ? ' · <a href="#" id="pp-dbx">Choose in Dropbox</a>' : ''}</label><input type="url" name="asset_url" value="${esc(x.asset_url)}"><div class="link-picks" id="pp-assets"></div></div>
         <div class="field wide"><label>Link in post (pre-save, tickets…)</label><input type="url" name="link_url" value="${esc(x.link_url)}"><div class="link-picks" id="pp-links"></div></div>
-        ${FP.field('Internal notes', `<textarea name="notes" rows="2">${esc(x.notes)}</textarea>`, 'wide')}
         <label class="field wide" style="flex-direction:row;gap:6px;align-items:center"><input type="checkbox" name="shared"${x.shared === 0 ? '' : ' checked'}> Show on the artist's shared calendar link</label>
       </div>
       ${!isNew && w ? '<p style="margin-top:12px"><button class="btn btn-sm" data-dup>Duplicate</button></p>' : ''}`,

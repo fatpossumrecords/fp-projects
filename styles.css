@@ -227,6 +227,12 @@ button.chip:hover { background: var(--surface2); }
 .poster { display: flex; flex-direction: column; gap: 14px; }
 .poster .cap { white-space: pre-wrap; background: #fff; border: 1px solid var(--border); border-radius: 6px; padding: 12px; font-size: 14px; line-height: 1.5; max-height: 40vh; overflow: auto; }
 .poster .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+/* Internal note for whoever posts: can't be missed. */
+.post-note { display: flex; gap: 10px; align-items: flex-start; background: #fff4d6; border: 2px solid #e0a526; border-radius: 8px; padding: 12px 14px; color: #5c3d00; }
+.post-note .pn-icon { font-size: 22px; line-height: 1; }
+.post-note .pn-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 3px; }
+.post-note .pn-text { font-size: 15px; font-weight: 600; line-height: 1.45; white-space: pre-wrap; }
+.post .p-note { margin-top: 4px; padding: 3px 6px; border-radius: 4px; background: #fff4d6; border: 1px solid #e0a526; color: #5c3d00; font-weight: 600; font-size: 11px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .poster .actions > * { flex: 1 1 160px; text-align: center; text-decoration: none; }
 .poster .plat { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--border); }
 .poster .plat b { flex: 1; font-size: 14px; }
