@@ -292,7 +292,6 @@
   FP.openPoster = openPoster;
 
   // ── EDIT MODAL ─────────────────────────────────────────────
-  const ASSET_LABELS = [['folder', 'Project folder'], ['press_photos', 'Press photos'], ['single_art', 'Single art'], ['album_art', 'Album art'], ['logo', 'Logo'], ['bio', 'Bio'], ['lyrics', 'Lyrics']];
 
   async function openPost(x, after) {
     norm(x);
@@ -351,8 +350,7 @@
       if (!id) return;
       const d = FP.projectInfo.normalize((await FP.get('/api/projects/' + id)).data);
       const chip = (target, label, url) => FP.safeUrl(url) ? `<button type="button" class="chip" data-target="${target}" data-url="${esc(url)}" title="${esc(url)}">${esc(label)}</button>` : '';
-      $('#pp-assets').innerHTML = [...ASSET_LABELS.map(([k, l]) => chip('asset_url', l, d.assets[k])),
-        ...(d.asset_files || []).map(x => chip('asset_url', [x.type, x.label].filter(Boolean).join(': ') || 'Asset', x.url))].join('');
+      $('#pp-assets').innerHTML = (d.asset_files || []).map(x => chip('asset_url', [x.type, x.label].filter(Boolean).join(': ') || 'Asset', x.url)).join('');
       $('#pp-links').innerHTML = [...d.smart_links.map(s => chip('link_url', s.label || 'Smart link', s.url)), chip('link_url', 'Website', d.website)].join('');
     };
     m.el.addEventListener('click', e => {
