@@ -11,7 +11,7 @@
   const DSPS = [['spotify', 'Spotify'], ['apple', 'Apple Music'], ['amazon', 'Amazon Music'], ['deezer', 'Deezer'], ['tidal', 'Tidal'], ['qobuz', 'Qobuz'], ['pandora', 'Pandora'], ['youtube_music', 'YouTube Music']];
   const DSP_LABELS = DSPS.map(d => d[1]);
   const ASSETS = [['bio', 'Biography', /bio|one.?sheet/i], ['press_photos', 'Press Photos', /photo|press|pics?\b|image/i], ['album_art', 'Album Art', /album|cover|front|artwork|jacket/i],
-    ['single_art', 'Single Art', /single/i], ['logo', 'Logo', /logo/i], ['lyrics', 'Lyrics', /lyric/i]];
+    ['single_art', 'Single Art', /single/i], ['logo', 'Logo', /logo/i], ['lyrics', 'Lyrics', /lyric/i], ['track_by_track', 'Track-by-Track', /track.?by.?track/i]];
   const PL_STATUSES = ['Target', 'Pitched', 'Added', 'Not added'];
 
   const REPS = {
