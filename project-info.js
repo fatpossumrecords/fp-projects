@@ -10,7 +10,16 @@
   const SOCIALS = [['bandcamp', 'Bandcamp'], ['facebook', 'Facebook'], ['instagram', 'Instagram'], ['twitter', 'Twitter / X'], ['youtube', 'YouTube'], ['soundcloud', 'SoundCloud'], ['tiktok', 'TikTok']];
   const DSPS = [['spotify', 'Spotify'], ['apple', 'Apple Music'], ['amazon', 'Amazon Music'], ['deezer', 'Deezer'], ['tidal', 'Tidal'], ['qobuz', 'Qobuz'], ['pandora', 'Pandora'], ['youtube_music', 'YouTube Music']];
   const DSP_LABELS = DSPS.map(d => d[1]);
-  const ASSETS = [['bio', 'Biography', /bio|one.?sheet/i], ['press_photos', 'Press Photos', /photo|press|pics?\b|image/i], ['album_art', 'Album Art', /album|cover|front|artwork|jacket/i],
+  // Kinds of asset that a release can have several of (Assets → "More assets"). The regex
+  // guesses the kind from a Dropbox file name; the first match wins, so specific ones come first.
+  const ASSET_TYPES = [
+    ['Audio — Instrumental', /instrumental|\binst\b/i], ['Audio — Radio edit', /radio.?edit/i], ['Audio — Clean edit', /\bclean\b/i],
+    ['Audio — Stems', /stems?\b/i], ['Audio — Single', /single.*\.(wav|mp3|aiff?|flac)$/i], ['Audio — WAV', /\.(wav|aiff?|flac)$/i], ['Audio — MP3', /\.(mp3|m4a)$/i],
+    ['Audio — Other', null], ['Video', /video|\.(mp4|mov|m4v)$/i], ['Tour poster', /poster|admat/i], ['One sheet', /one.?sheet/i],
+    ['Press release', /press.?release|\bpr\b/i], ['Other', null]];
+  const ASSET_ADD = [['Audio — MP3', '+ Audio'], ['Video', '+ Video'], ['Tour poster', '+ Tour poster'], ['One sheet', '+ One sheet'], ['Press release', '+ Press release'], ['Other', '+ Other']];
+  const assetTypeGuess = name => ASSET_TYPES.find(([, re]) => re && re.test(name))?.[0] || '';
+  const ASSETS = [['bio', 'Biography', /\bbio/i], ['press_photos', 'Press Photos', /photo|press|pics?\b|image/i], ['album_art', 'Album Art', /album|cover|front|artwork|jacket/i],
     ['single_art', 'Single Art', /single/i], ['logo', 'Logo', /logo/i], ['lyrics', 'Lyrics', /lyric/i], ['track_by_track', 'Track-by-Track', /track.?by.?track/i]];
   const PL_STATUSES = ['Target', 'Pitched', 'Added', 'Not added'];
 
@@ -24,6 +33,8 @@
     tracks: { cols: [['vol', 'Vol'], ['num', '#'], ['song', 'Song'], ['length', 'Length'], ['isrc', 'ISRC'], ['writers', 'Writers'], ['publishers', 'Publishers']] },
     playlists: { cols: [['dsp', 'DSP', 'dsp'], ['name', 'Playlist', 'playlists'], ['url', 'Link', 'url'], ['status', 'Status', 'plstatus'], ['notes', 'Notes']] },
     tour: { cols: [['date', 'Date', 'date'], ['city', 'City'], ['venue', 'Venue'], ['notes', 'Notes']], keyed: true },
+    asset_files: { cols: [['type', 'Type', 'assettype'], ['label', 'Which one'], ['url', 'Link', 'url']], keyed: true, addLabel: '+ Add asset',
+      placeholder: { label: 'e.g. “Boney” radio edit, UK tour poster, Album announce' } },
   };
 
   const COL_W = { vol: 'width:56px', num: 'width:56px', length: 'width:80px', song: 'min-width:200px', isrc: 'min-width:140px', url: 'min-width:220px',
@@ -79,7 +90,7 @@
   const sortTour = rows => rows.sort((a, b) => String(a.date || '9999').localeCompare(String(b.date || '9999')));
 
   function blankData() {
-    return { press_sections: [], social: {}, dsp_links: {}, followers: {}, assets: {}, social_extra: [], dsp_extra: [], smart_links: [], team: [], formats: [], timeline: [], tracks: [], playlists: [], tour: [] };
+    return { press_sections: [], social: {}, dsp_links: {}, followers: {}, assets: {}, social_extra: [], dsp_extra: [], smart_links: [], team: [], formats: [], timeline: [], tracks: [], playlists: [], tour: [], asset_files: [] };
   }
 
   // Fills defaults and converts sheets saved by the first version of the form.
@@ -408,7 +419,10 @@
         <div class="grid">
           <div class="field wide"><label>Project assets folder <span data-open-for="data.assets.folder">${openLink(d.assets.folder)}</span>${ro ? '' : ' · <a href="#" data-dbx="data.assets.folder">Choose in Dropbox</a>'}</label>${inp('data.assets.folder', 'url', ' placeholder="Dropbox folder with everything for this release"')}</div>
           ${ASSETS.map(([k, l]) => linkField('data.assets.' + k, l + ' link', ro ? '' : ` · <a href="#" data-dbx="data.assets.${k}">Dropbox</a>`)).join('')}
-        </div>`,
+        </div>
+        <h4 style="margin:16px 0 6px;font-size:12px">More assets <span class="hint" style="font-weight:400">audio (MP3, WAV, instrumentals, radio edits…), videos, tour posters, one sheets, press releases. Add as many of each as you need.</span></h4>
+        ${ro ? '' : `<div class="toolbar" style="margin-bottom:6px">${ASSET_ADD.map(([type, l]) => `<button class="btn btn-sm" data-add="asset_files" data-type="${esc(type)}">${l}</button>`).join('')}</div>`}
+        ${d.asset_files.length ? rep('asset_files') : '<p class="hint">None yet.</p>'}`,
       team: () => `${ro ? '' : `<div class="toolbar" style="margin-bottom:6px">${btn('data-paste="team"', 'Paste contacts…')}${d.team.length < 2 ? '' : `<span class="hint" style="margin-left:8px">Sort by</span>
           <div class="seg seg-sm">${[['name', 'Name'], ['role', 'Role'], ['company', 'Company']].map(([k, l]) => `<button type="button" data-team-sort="${k}">${l}</button>`).join('')}</div>`}</div>`}
         ${rep('team')}<p class="hint" style="margin-top:6px">Start typing a name to pick someone already saved. New people are remembered when you save, and this artist's team fills in next time.</p>`,
@@ -521,6 +535,7 @@
         if (kind === 'url') return `<div style="display:flex;gap:4px;align-items:center"><input type="url" ${a} value="${esc(row[k])}" style="flex:1">${openLink(row[k])}</div>`;
         if (kind === 'dsp') return `<select ${a}>${FP.options(DSP_LABELS, row[k])}</select>`;
         if (kind === 'plstatus') return `<select ${a}>${FP.options(PL_STATUSES, row[k])}</select>`;
+        if (kind === 'assettype') return `<select ${a}>${FP.options(ASSET_TYPES.map(([t]) => t).concat(row[k] && !ASSET_TYPES.some(([t]) => t === row[k]) ? [row[k]] : []), row[k])}</select>`;
         if (kind === 'contacts') return `<input type="text" ${a} value="${esc(row[k])}" list="dl-contacts" autocomplete="off">`;
         if (kind === 'playlists') return `<input type="text" ${a} value="${esc(row[k])}" list="dl-playlists" autocomplete="off">`;
         if (kind?.startsWith('list:')) return `<select ${a}>${FP.options(FP.list(kind.slice(5)), row[k])}</select>`;
@@ -557,7 +572,7 @@
     datalists();
     const refresh = k => { box.querySelector('#sec-' + k).innerHTML = SECTIONS[k](); };
     const refreshAll = () => TITLES.forEach(([k]) => refresh(k));
-    const repSection = name => ({ social_extra: 'social', dsp_extra: 'dsps', smart_links: 'smart_links', team: 'team', formats: 'formats', timeline: 'timeline', tracks: 'tracks', playlists: 'playlists', tour: 'tour', press: 'press' })[name];
+    const repSection = name => ({ social_extra: 'social', dsp_extra: 'dsps', smart_links: 'smart_links', team: 'team', formats: 'formats', timeline: 'timeline', tracks: 'tracks', playlists: 'playlists', tour: 'tour', press: 'press', asset_files: 'assets' })[name];
     const profileHint = () => {
       const el = box.querySelector('[data-profile-hint]');
       if (el) el.innerHTML = !ro && artistProfile(proj.artist) ? '<a href="#" data-fill-profile>Fill from artist profile</a> ·' : '';
@@ -638,9 +653,17 @@
         if (REPS[name].keyed) row.key = crypto.randomUUID().slice(0, 8);
         if (name === 'playlists') row.status = 'Target';
         if (name === 'tour') { row.announced = false; row.source = 'manual'; }
-        d[name].push(row);
+        // Assets added by type sit after the others of that type, so each kind stays together.
+        let at = d[name].length;
+        if (name === 'asset_files' && add.dataset.type) {
+          row.type = add.dataset.type;
+          const kind = t => String(t || '').split(' — ')[0];
+          const last = d[name].map(r => kind(r.type)).lastIndexOf(kind(row.type));
+          if (last >= 0) at = last + 1;
+        }
+        d[name].splice(at, 0, row);
         refresh(repSection(name));
-        const inputs = box.querySelectorAll(`[data-rep="${name}"][data-i="${d[name].length - 1}"]`);
+        const inputs = box.querySelectorAll(`[data-rep="${name}"][data-i="${at}"]`);
         (name === 'timeline' ? inputs[0] : [...inputs].find(i => i.tagName === 'INPUT'))?.focus();
         onChange();
       }
@@ -965,17 +988,30 @@
     }
 
     function mapDropboxFiles(files) {
-      const slots = [['folder', 'Project assets folder'], ...ASSETS.map(([k, l]) => [k, l])];
-      const guess = f => f.isDir && !ASSETS.some(([, , re]) => re.test(f.name)) ? 'folder' : (ASSETS.find(([, , re]) => re.test(f.name))?.[0] || '');
+      // Single slots (folder, bio, art…) or "+ type" rows in More assets (audio, video, posters…).
+      const slots = [['folder', 'Project assets folder'], ...ASSETS.map(([k, l]) => [k, l]), ...ASSET_TYPES.map(([t]) => ['+' + t, '+ ' + t])];
+      const guess = f => {
+        const more = assetTypeGuess(f.name);
+        if (more && !f.isDir) return '+' + more;
+        if (f.isDir && !ASSETS.some(([, , re]) => re.test(f.name))) return more ? '+' + more : 'folder';
+        return ASSETS.find(([, , re]) => re.test(f.name))?.[0] || '';
+      };
       FP.modal({
         title: 'Match Dropbox files', saveLabel: 'Add links',
-        body: `<div class="tbl-wrap"><table class="tbl edit"><thead><tr><th>File</th><th style="width:200px">Use as</th></tr></thead><tbody>
+        body: `<div class="tbl-wrap"><table class="tbl edit"><thead><tr><th>File</th><th style="width:220px">Use as</th></tr></thead><tbody>
           ${files.map((f, i) => `<tr><td style="padding:6px 10px">${f.isDir ? '📁' : '📄'} ${esc(f.name)}</td>
-            <td><select data-f="${i}"><option value="">— skip —</option>${slots.map(([k, l]) => `<option value="${k}"${guess(f) === k ? ' selected' : ''}>${l}</option>`).join('')}</select></td></tr>`).join('')}
+            <td><select data-f="${i}"><option value="">— skip —</option>${slots.map(([k, l]) => `<option value="${esc(k)}"${guess(f) === k ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></td></tr>`).join('')}
           </tbody></table></div>`,
         onSave: el => {
           let n = 0;
-          el.querySelectorAll('[data-f]').forEach(s => { if (s.value) { d.assets[s.value] = files[+s.dataset.f].link; n++; } });
+          el.querySelectorAll('[data-f]').forEach(s => {
+            if (!s.value) return;
+            const f = files[+s.dataset.f];
+            if (s.value.startsWith('+')) {
+              if (!d.asset_files.some(r => r.url === f.link)) d.asset_files.push({ key: crypto.randomUUID().slice(0, 8), type: s.value.slice(1), label: f.name.replace(/\.[a-z0-9]{2,4}$/i, ''), url: f.link });
+            } else d.assets[s.value] = f.link;
+            n++;
+          });
           refresh('assets'); onChange();
           FP.toast(`Added ${n} link${n === 1 ? '' : 's'}`);
         },
@@ -1073,7 +1109,8 @@
     const timeline = [...formatTimeline(p), ...d.timeline.filter(t => has(t.item)), ...splitDatedLines(d.timeline_notes).dated]
       .sort((x, y) => String(x.date || '9').localeCompare(String(y.date || '9')));
     const otherNotes = splitDatedLines(d.timeline_notes).other;
-    const assets = [['Project folder', d.assets.folder], ...ASSETS.map(([key, lab]) => [lab, d.assets[key]])].filter(([, u]) => FP.safeUrl(u));
+    const assets = [['Project folder', d.assets.folder], ...ASSETS.map(([key, lab]) => [lab, d.assets[key]]),
+      ...(d.asset_files || []).map(x => [[x.type || 'Asset', x.label].filter(Boolean).join(': '), x.url])].filter(([, u]) => FP.safeUrl(u));
     const smart = d.smart_links.filter(x => FP.safeUrl(x.url));
 
     // Socials and DSPs as two compact side-by-side lists: name, audience, 30-day change.
