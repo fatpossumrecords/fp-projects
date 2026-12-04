@@ -20,11 +20,11 @@
     ['Lyrics', /lyric/i, 'lyrics'], ['Track-by-Track', /track.?by.?track/i, 'track_by_track'],
     ['Audio — MP3', /\.(mp3|m4a)$/i], ['Audio — WAV', /\.(wav|aiff?|flac)$/i], ['Audio — Instrumental', /instrumental|\binst\b/i],
     ['Audio — Single', /single.*\.(wav|mp3|aiff?|flac)$/i], ['Audio — Radio edit', /radio.?edit/i], ['Audio — Clean edit', /\bclean\b/i],
-    ['Audio — Stems', /stems?\b/i], ['Audio — Other', null], ['Video', /video|\.(mp4|mov|m4v)$/i], ['Tour poster', /poster|admat/i],
+    ['Audio — Stems', /stems?\b/i], ['Audio — Stream', /stream|soundcloud\.com|disco\.ac|private.?link/i], ['Audio — Other', null], ['Video', /video|\.(mp4|mov|m4v)$/i], ['Tour poster', /poster|admat/i],
     ['One sheet', /one.?sheet/i], ['Press release', /press.?release/i], ['Other', null]];
   const ASSET_KEY = Object.fromEntries(ASSET_TYPES.filter(t => t[2]).map(([t, , k]) => [t, k]));
   // Guessing checks the specific types first (an "Album Instrumentals.wav" is audio, not album art).
-  const GUESS_ORDER = ['Track-by-Track', 'Audio — Instrumental', 'Audio — Radio edit', 'Audio — Clean edit', 'Audio — Stems', 'Audio — Single', 'Audio — WAV', 'Audio — MP3',
+  const GUESS_ORDER = ['Track-by-Track', 'Audio — Instrumental', 'Audio — Radio edit', 'Audio — Clean edit', 'Audio — Stems', 'Audio — Stream', 'Audio — Single', 'Audio — WAV', 'Audio — MP3',
     'Video', 'Tour poster', 'One sheet', 'Press release', 'Lyrics', 'Logo', 'Biography', 'Single art', 'Album art', 'Press photos'].map(t => ASSET_TYPES.find(x => x[0] === t));
   const assetTypeGuess = name => GUESS_ORDER.find(([, re]) => re && re.test(name))?.[0] || '';
   const assetKind = t => String(t || '').split(' — ')[0];                // "Audio — WAV" → "Audio"
@@ -41,8 +41,7 @@
     tracks: { cols: [['vol', 'Vol'], ['num', '#'], ['song', 'Song'], ['length', 'Length'], ['isrc', 'ISRC'], ['writers', 'Writers'], ['publishers', 'Publishers']] },
     playlists: { cols: [['dsp', 'DSP', 'dsp'], ['name', 'Playlist', 'playlists'], ['url', 'Link', 'url'], ['status', 'Status', 'plstatus'], ['notes', 'Notes']] },
     tour: { cols: [['date', 'Date', 'date'], ['city', 'City'], ['venue', 'Venue'], ['notes', 'Notes']], keyed: true },
-    asset_files: { cols: [['type', 'Type', 'assettype'], ['label', 'Which one'], ['url', 'Link', 'url']], keyed: true, ordered: true,
-      placeholder: { label: 'e.g. “Boney” radio edit, UK tour poster, Album announce' } },
+    asset_files: { cols: [['type', 'Type', 'assettype'], ['label', 'Description'], ['url', 'Link', 'url']], keyed: true, ordered: true },
   };
 
   const COL_W = { vol: 'width:56px', num: 'width:56px', length: 'width:80px', song: 'min-width:200px', isrc: 'min-width:140px', url: 'min-width:220px',
@@ -445,7 +444,7 @@
       smart_links: () => rep('smart_links'),
       assets: () => `
         ${ro ? '' : `<div class="toolbar" style="margin-bottom:8px;flex-wrap:wrap;gap:4px">${ASSET_ADD.map(([type, l]) => `<button class="btn btn-sm" data-add="asset_files" data-type="${esc(type)}">${l}</button>`).join('')}</div>
-          <div class="toolbar" style="margin-bottom:10px">${btn('data-dbx-multi', 'Pick files from Dropbox…', 'btn btn-sm')}<span class="hint">Add several at once; each gets a type guessed from its name. Drag ⠿ or use ↑ ↓ to set the order.</span></div>`}
+          <div class="toolbar" style="margin-bottom:10px">${btn('data-dbx-multi', 'Pick files from Dropbox…', 'btn btn-sm')}<span class="hint">Add several at once; each gets a type guessed from its name. Drag ⠿ to set the order.</span></div>`}
         ${d.asset_files.length ? rep('asset_files') : '<p class="hint">No assets yet.</p>'}`,
       team: () => `${ro ? '' : `<div class="toolbar" style="margin-bottom:6px">${btn('data-paste="team"', 'Paste contacts…')}${d.team.length < 2 ? '' : `<span class="hint" style="margin-left:8px">Sort by</span>
           <div class="seg seg-sm">${[['name', 'Name'], ['role', 'Role'], ['company', 'Company']].map(([k, l]) => `<button type="button" data-team-sort="${k}">${l}</button>`).join('')}</div>`}</div>`}
@@ -566,15 +565,14 @@
         return `<input type="text" ${a} value="${esc(row[k])}"${ph}>`;
       };
       if (cfg.hideEmpty && !list.length) return ro ? '' : `<button class="btn btn-sm" data-add="${name}">${cfg.addLabel}</button>`;
-      // ordered lists get a drag handle, ↑ ↓ buttons and a Dropbox picker per row, and no generic add button.
+      // ordered lists get a drag handle and a Dropbox picker per row, and no generic add button.
       const ord = cfg.ordered && !ro;
       return `<div class="rep compact" data-rep-box="${name}"><table>
         <thead><tr>${ord ? '<th style="width:22px"></th>' : ''}${cfg.cols.map(c => `<th style="${COL_W[c[0]] || ''}">${c[1]}</th>`).join('')}<th></th></tr></thead>
         <tbody>${list.map((row, i) => `<tr${ord ? ` data-drop="${name}" data-i="${i}"` : ''}>
           ${ord ? `<td><span class="drag" draggable="true" data-drag="${name}" data-i="${i}" title="Drag to reorder" style="cursor:grab;color:var(--text-muted);padding:0 4px">⠿</span></td>` : ''}
           ${cfg.cols.map(c => `<td>${cellInput(row, i, c)}</td>`).join('')}
-          <td style="white-space:nowrap;width:${ord ? 150 : 30}px">${ro ? '' : `${ord ? `<button class="btn-ghost btn-sm" data-dbx-row="${name}" data-i="${i}" title="Choose the file in Dropbox">Dropbox</button>
-            <button class="btn-ghost btn-sm" data-move="${name}" data-i="${i}" data-dir="-1" title="Move up"${i ? '' : ' disabled'}>↑</button><button class="btn-ghost btn-sm" data-move="${name}" data-i="${i}" data-dir="1" title="Move down"${i < list.length - 1 ? '' : ' disabled'}>↓</button>` : ''}
+          <td style="white-space:nowrap;width:${ord ? 100 : 30}px">${ro ? '' : `${ord ? `<button class="btn-ghost btn-sm" data-dbx-row="${name}" data-i="${i}" title="Choose the file in Dropbox">Dropbox</button>` : ''}
             <button class="btn-ghost btn-sm" data-del="${name}" data-i="${i}" title="Remove">✕</button>`}</td></tr>`).join('')}</tbody>
         </table>${ro || cfg.ordered ? '' : `<button class="btn btn-sm add" data-add="${name}">${cfg.addLabel || `+ Add ${name === 'timeline' ? 'item' : 'row'}`}</button>`}</div>`;
     }
@@ -790,13 +788,6 @@
       if (t.matches('[data-paste="tracks"]')) pasteTracks();
       if (t.matches('[data-paste="tour"]')) pasteTour();
       if (t.matches('[data-paste="team"]')) pasteTeam();
-      if (t.matches('[data-move]')) {
-        const list = d[t.dataset.move], i = +t.dataset.i, j = i + Number(t.dataset.dir);
-        if (j < 0 || j >= list.length) return;
-        [list[i], list[j]] = [list[j], list[i]];
-        refresh(repSection(t.dataset.move)); onChange();
-        box.querySelector(`[data-move="${t.dataset.move}"][data-i="${j}"][data-dir="${t.dataset.dir}"]:not([disabled])`)?.focus();
-      }
       if (t.matches('[data-dbx-row]')) {
         try {
           const [f] = await chooseFromDropbox({ multiselect: false });
