@@ -174,6 +174,8 @@
             for (const o of [proj, base]) { o.doc_id = r.doc_id; o.doc_url = r.doc_url; }
             original = JSON.stringify(base); setDirty();
           }
+          // Remember who made it: Google only lets that person update it from the app.
+          if (r.created) { proj.data.doc_by = { email: FP.state.me?.email, name: FP.state.me?.name || '' }; await save(); }
           FP.toast(r.created ? 'Google Doc created and shared with fatpossum.com. Use “Open Google Doc” to view it.' : 'Google Doc updated');
           drawDoc();
         } catch (err) { FP.toast(err.message, true); }
@@ -270,7 +272,8 @@
       if (page.dirty && !(await save())) return;
       try {
         const r = await writeSheet(proj, await token, SHEETS[kind]);
-        proj.data[SHEETS[kind].key] = { id: r.id, tab: r.tab, url: r.url, updated: new Date().toISOString() };
+        const by = r.created ? { email: FP.state.me?.email, name: FP.state.me?.name || '' } : proj.data[SHEETS[kind].key]?.by;
+        proj.data[SHEETS[kind].key] = { id: r.id, tab: r.tab, url: r.url, updated: new Date().toISOString(), ...(by ? { by } : {}) };
         if (!(await save())) return;
         FP.toast(r.created ? 'Google Sheet created. It’s only visible to you until you share it.' : 'Google Sheet updated');
       } catch (e) { FP.toast(e.message, true); }
@@ -544,6 +547,20 @@
     ads: { key: 'ads_sheet', name: 'Ads', spec: p => FP.ads.sheetSpec(p), rows: p => FP.ads.sheetRows(p) },
   };
 
+  // The app can only update Google files that the person clicking made through it; anyone
+  // else's file looks the same to it as a deleted one. So: if someone else made it, stop and
+  // say who. A new file only after a clear yes, since it gives the project a new link.
+  async function notMineOrGone(by, what, button) {
+    const me = FP.state.me?.email;
+    if (by?.email && by.email !== me) {
+      throw new Error(`This ${what} was made by ${by.name || by.email}, and Google only lets them update it from the app. Ask them to click “${button}”: the link stays the same.`);
+    }
+    const ask = by?.email
+      ? `The ${what} can't be found; it may have been deleted.\n\nCreate a new one? The project will get a NEW link.`
+      : `The app can't open this ${what}.\n\nIf someone else on the team made it, click Cancel and ask them to click “${button}”: Google only lets the person who made it update it from here, and the link stays the same.\n\nOnly if it was deleted: create a new one? The project will get a NEW link.`;
+    if (!confirm(ask)) throw new Error('Not updated. The existing link is unchanged.');
+  }
+
   async function writeSheet(proj, token, kind) {
     const H = { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' };
     const sheetErr = async (r, what) => {
@@ -562,7 +579,7 @@
       });
       if (r.ok) return { id: existing.id, tab: existing.tab, url: existing.url };
       if (r.status !== 404 && r.status !== 403) throw await sheetErr(r, 'update');
-      if (!confirm(`The existing ${kind.name.toLowerCase()} sheet could not be found (it may have been deleted, or was created by someone else). Create a new one?`)) throw new Error('Cancelled');
+      await notMineOrGone(existing.by, `${kind.name} sheet`, 'Update Google Sheet');
     }
     const r = await fetch('https://sheets.googleapis.com/v4/spreadsheets', { method: 'POST', headers: H, body: JSON.stringify(kind.spec(proj)) });
     if (!r.ok) throw await sheetErr(r, 'creation');
@@ -602,7 +619,7 @@
       });
       if (r.ok) { const f = await r.json(); return { doc_id: f.id, doc_url: f.webViewLink }; }
       if (r.status !== 404 && r.status !== 403) throw new Error('Google Doc update failed: ' + (await r.text()).slice(0, 200));
-      if (!confirm('The existing Google Doc could not be found (it may have been deleted, or was created by someone else). Create a new one?')) throw new Error('Cancelled');
+      await notMineOrGone(oneSheet ? proj.data.onesheet_doc?.by : proj.data.doc_by, 'Google Doc', 'Update Google Doc');
     }
     const folder = FP.state.settings.drive_folder_id;
     const create = async parents => fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id,webViewLink', {
