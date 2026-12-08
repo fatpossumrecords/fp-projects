@@ -158,14 +158,16 @@
       $('#pe-doc').innerHTML = `${FP.safeUrl(proj.doc_url) ? `<a class="btn" href="${esc(proj.doc_url)}" target="_blank" rel="noopener">Open Google Doc ↗</a> ` : ''}
         ${FP.canWrite() ? `<button class="btn" id="pe-mkdoc">${proj.doc_id ? 'Update Google Doc' : 'Create Google Doc'}</button>` : ''}`;
       $('#pe-mkdoc')?.addEventListener('click', async e => {
-        // Ask Google for Drive access first, while we're still inside the click,
-        // so the permission popup isn't blocked. Then save and write.
-        const token = driveToken();
-        token.catch(() => {});
+        // With the shared drive set up, the app's own Google account writes the Doc, so anyone can update it.
+        // Otherwise ask Google for the person's Drive access first, inside the click, so the popup isn't blocked.
+        const shared = FP.state.sources?.shared_drive;
+        const token = shared ? null : driveToken();
+        token?.catch(() => {});
         if (page.dirty && !(await save())) return;
         e.target.disabled = true;
         try {
-          const r = await writeGoogleDoc(proj, await token);
+          const r = shared ? await sharedWrite('gdoc', { html: FP.projectInfo.buildDocHtml(proj), name: `${proj.artist} — ${proj.name || proj.title} (Project Doc)` }, 'Google Doc')
+            : await writeGoogleDoc(proj, await token);
           if (r.doc_id !== proj.doc_id || r.doc_url !== proj.doc_url) {
             // Just these two fields, so no edit lock; updated_at stays as loaded so a later
             // full save still notices anyone else's save in between.
@@ -175,7 +177,7 @@
             original = JSON.stringify(base); setDirty();
           }
           // Remember who made it: Google only lets that person update it from the app.
-          if (r.created) { proj.data.doc_by = { email: FP.state.me?.email, name: FP.state.me?.name || '' }; await save(); }
+          if (r.created && !shared) { proj.data.doc_by = { email: FP.state.me?.email, name: FP.state.me?.name || '' }; await save(); }
           FP.toast(r.created ? 'Google Doc created and shared with fatpossum.com. Use “Open Google Doc” to view it.' : 'Google Doc updated');
           drawDoc();
         } catch (err) { FP.toast(err.message, true); }
@@ -268,15 +270,28 @@
     // click (so the popup isn't blocked), then pending edits are saved and the sheet written.
     async function pushSheet(kind) {
       if (isNew) return FP.toast('Create the project first', true);
-      const token = driveToken(); token.catch(() => {});
+      const shared = FP.state.sources?.shared_drive;
+      const token = shared ? null : driveToken(); token?.catch(() => {});
       if (page.dirty && !(await save())) return;
       try {
-        const r = await writeSheet(proj, await token, SHEETS[kind]);
-        const by = r.created ? { email: FP.state.me?.email, name: FP.state.me?.name || '' } : proj.data[SHEETS[kind].key]?.by;
+        const r = shared ? await sharedWrite('gsheet', { kind, spec: SHEETS[kind].spec(proj) }, 'Google Sheet') : await writeSheet(proj, await token, SHEETS[kind]);
+        const by = shared ? null : r.created ? { email: FP.state.me?.email, name: FP.state.me?.name || '' } : proj.data[SHEETS[kind].key]?.by;
         proj.data[SHEETS[kind].key] = { id: r.id, tab: r.tab, url: r.url, updated: new Date().toISOString(), ...(by ? { by } : {}) };
         if (!(await save())) return;
-        FP.toast(r.created ? 'Google Sheet created. It’s only visible to you until you share it.' : 'Google Sheet updated');
+        FP.toast(r.created ? (shared ? 'Google Sheet created in the shared drive.' : 'Google Sheet created. It’s only visible to you until you share it.') : 'Google Sheet updated');
       } catch (e) { FP.toast(e.message, true); }
+    }
+
+    // Doc / Sheet through the app's own Google account. If the existing file isn't in the shared
+    // drive yet, say how to fix it (move it: the link stays); a new file only after a clear yes.
+    async function sharedWrite(what, payload, label) {
+      try { return await FP.post(`/api/projects/${proj.id}/${what}`, payload); }
+      catch (e) {
+        if (e.data?.code !== 'not_shared') throw e;
+        const ok = confirm(`${e.message}\n\nThat's the way to keep the same link.\n\nOnly if the old ${label} was deleted: make a new one instead? The project will get a NEW link.`);
+        if (!ok) throw new Error(`Not updated. Move the ${label} into the shared drive, then try again; the link stays the same.`);
+        return FP.post(`/api/projects/${proj.id}/${what}?new=1`, payload);
+      }
     }
 
 

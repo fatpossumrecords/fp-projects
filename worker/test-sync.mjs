@@ -25,9 +25,30 @@ const stamp = () => new Date(clock += 1000).toISOString();
 const changed = { REL: [], INT: [] };
 const touch = (c, ev) => { ev.updated = stamp(); changed[c].push(ev.id); };
 const realFetch = globalThis.fetch;
+const drive = { files: new Map(), seq: 0, perms: [], sheetCalls: [] };
 globalThis.fetch = async (url, opts = {}) => {
   const u = new URL(url);
   if (u.host === 'oauth2.googleapis.com') return new Response(JSON.stringify({ access_token: 't', expires_in: 3600 }));
+  // Google Drive / Sheets (shared drive): files the service account can reach live in drive.files.
+  if (u.host === 'sheets.googleapis.com' || /\/drive\/v3\/files/.test(u.pathname)) {
+    const J = (d, s = 200) => new Response(JSON.stringify(d), { status: s });
+    const sid = (u.pathname.match(/spreadsheets\/([^/:]+)/) || [])[1];
+    const fid = (u.pathname.match(/files\/([^/]+?)(?:\/permissions)?$/) || [])[1];
+    if (u.host === 'sheets.googleapis.com') {
+      if (!drive.files.has(sid)) return J({ error: { message: 'not found' } }, 404);
+      if (opts.method === 'POST') { drive.sheetCalls.push(JSON.parse(opts.body)); return J({}); }
+      return J({ sheets: [{ properties: { sheetId: 0 } }] });
+    }
+    if (/\/permissions$/.test(u.pathname)) { drive.perms.push(JSON.parse(opts.body)); return J({ id: 'perm' }); }
+    if (opts.method === 'PATCH') {
+      if (!drive.files.has(fid)) return J({ error: { message: 'File not found' } }, 404);
+      drive.files.get(fid).body = opts.body; return J({ id: fid, webViewLink: 'https://docs.google.com/document/d/' + fid + '/edit' });
+    }
+    const meta = opts.body.startsWith('--') ? JSON.parse(opts.body.split('\r\n\r\n')[1].split('\r\n')[0]) : JSON.parse(opts.body);
+    const id = 'f' + (++drive.seq);
+    drive.files.set(id, { ...meta, body: opts.body });
+    return J({ id, webViewLink: `https://docs.google.com/${/sheet/.test(meta.mimeType) ? 'spreadsheets' : 'document'}/d/${id}/edit` });
+  }
   if (u.host === 'api.chartmetric.com') {
     // Shapes copied from the Chartmetric API reference examples.
     const J = d => new Response(JSON.stringify(d));
@@ -308,6 +329,34 @@ const soloProj = await A('POST', '/api/projects', { artist: 'Solo Act', title: '
 const sp3 = await A('GET', '/api/projects/' + soloProj.id);
 tl = await A('GET', '/api/tour');
 ok(sp3.data.tour?.length === 2 && tl.shows.filter(s => s.artist === 'Solo Act').every(s => s.refs.every(r => r.p)), 'tour: creating a project for the artist moves their shows into it');
+
+// 18. Project Docs / Sheets written by the app's own Google account in a shared drive
+const dp9 = await A('POST', '/api/projects', { artist: 'Drive Band', title: 'Docs', data: {} });
+const off = await A('POST', `/api/projects/${dp9.id}/gdoc`, { html: '<p>hi</p>' });
+ok(off.error && /shared drive/i.test(off.error), 'drive: refused until the shared drive is set up');
+env.DRIVE_FOLDER_ID = 'SHARED'; env.ALLOWED_DOMAIN = 'fatpossum.com';
+ok((await A('GET', '/api/bootstrap')).sources.shared_drive === true, 'drive: the app is told the shared drive is ready');
+const d1 = await A('POST', `/api/projects/${dp9.id}/gdoc`, { html: '<p>v1</p>', name: 'Drive Band — Docs (Project Doc)' });
+ok(d1.created && drive.files.get(d1.doc_id)?.parents?.[0] === 'SHARED' && (await A('GET', '/api/projects/' + dp9.id)).doc_id === d1.doc_id, 'drive: a new Doc is made in the shared drive and saved on the project');
+ok(drive.perms.some(p => p.type === 'domain' && p.domain === 'fatpossum.com' && p.role === 'reader'), 'drive: the new Doc can be opened by anyone at the company');
+const d2 = await A('POST', `/api/projects/${dp9.id}/gdoc`, { html: '<p>v2</p>' });
+ok(!d2.created && d2.doc_id === d1.doc_id && drive.files.get(d1.doc_id).body.includes('<p>v2</p>'), 'drive: updating rewrites the same Doc (same link)');
+await A('PUT', '/api/projects/' + dp9.id, { doc_id: 'someone-elses-doc', doc_url: 'https://docs.google.com/document/d/someone-elses-doc/edit' });
+const d3 = await A('POST', `/api/projects/${dp9.id}/gdoc`, { html: '<p>v3</p>' });
+ok(d3.code === 'not_shared' && (await A('GET', '/api/projects/' + dp9.id)).doc_id === 'someone-elses-doc', 'drive: a Doc outside the shared drive is not replaced; the link is kept');
+const d4 = await A('POST', `/api/projects/${dp9.id}/gdoc?new=1`, { html: '<p>v4</p>' });
+ok(d4.created && d4.doc_id !== 'someone-elses-doc', 'drive: a new Doc only when asked for explicitly');
+const spec = { properties: { title: 'Drive Band — Docs (Budget)' }, sheets: [{ properties: { title: 'Budget', gridProperties: { frozenRowCount: 4 } },
+  data: [{ startRow: 0, startColumn: 0, rowData: [{ values: [{ userEnteredValue: { stringValue: 'x' } }] }], columnMetadata: [{ pixelSize: 280 }, { pixelSize: 70 }] }] }] };
+const s1 = await A('POST', `/api/projects/${dp9.id}/gsheet`, { kind: 'budget', spec });
+const made = drive.sheetCalls.at(-1)?.requests || [];
+ok(s1.created && drive.files.get(s1.id)?.parents?.[0] === 'SHARED' && made.some(r => r.updateSheetProperties?.properties.title === 'Budget') && made.filter(r => r.updateDimensionProperties).length === 2,
+  'drive: a new Budget Sheet is made in the shared drive with its tab, rows and column widths');
+await A('PUT', '/api/projects/' + dp9.id, { data: { budget_sheet: { id: s1.id, tab: s1.tab, url: s1.url } } });
+const s2 = await A('POST', `/api/projects/${dp9.id}/gsheet`, { kind: 'budget', spec });
+ok(!s2.created && s2.id === s1.id, 'drive: updating rewrites the same Sheet');
+const s3 = await A('POST', `/api/projects/${dp9.id}/gsheet`, { kind: 'nope', spec });
+ok(s3.error, 'drive: unknown sheet kinds are refused');
 
 // 16. Muse agent API (bearer token, followers + tour only)
 env.MUSE_API_TOKEN = 'muse-secret-token';

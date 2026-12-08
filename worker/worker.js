@@ -232,6 +232,13 @@ async function route(request, url, env, ctx) {
     if (id === 'delete' && m === 'POST') { write(); return json(await tourDelete((await body(request)).refs, user, env)); }
   }
 
+  // Project Doc / Budget & Ads Sheets, written by the app's own Google account (shared drive).
+  if (res === 'projects' && id && (sub === 'gdoc' || sub === 'gsheet') && m === 'POST') {
+    write();
+    const create = url.searchParams.get('new') === '1';
+    return json(sub === 'gdoc' ? await saveProjectDoc(id, await body(request), env, { create }) : await saveProjectSheet(id, await body(request), env, { create }));
+  }
+
   if (res === 'projects' && id && sub === 'milestones' && sub2 === 'generate' && m === 'POST') {
     write();
     return json(await generateMilestones(id, user, env, ctx));
@@ -350,7 +357,8 @@ async function bootstrap(user, env) {
     contacts: contacts.results,
     playlists: playlists.results,
     calendar: { releases: env.CAL_RELEASES_ID || null, internal: env.CAL_INTERNAL_ID || null },
-    sources: { chartmetric: !!env.CHARTMETRIC_REFRESH_TOKEN, youtube: !!env.YOUTUBE_API_KEY, spotify: !!(env.SPOTIFY_CLIENT_ID && env.SPOTIFY_CLIENT_SECRET) },
+    sources: { chartmetric: !!env.CHARTMETRIC_REFRESH_TOKEN, youtube: !!env.YOUTUBE_API_KEY, spotify: !!(env.SPOTIFY_CLIENT_ID && env.SPOTIFY_CLIENT_SECRET),
+      shared_drive: !!(env.DRIVE_FOLDER_ID && env.GOOGLE_SA_EMAIL && env.GOOGLE_SA_KEY) },
   };
 }
 
@@ -685,14 +693,15 @@ function daysBetween(a, b) {
 // ── GOOGLE CALENDAR ──────────────────────────────────────────
 // Auth is a service account (GOOGLE_SA_EMAIL / GOOGLE_SA_KEY secrets) that has
 // "Make changes to events" on both shared calendars. No domain-wide delegation needed.
-let _gToken = null;
+const _gTokens = {};
 
-async function googleToken(env) {
+async function googleToken(env, scope = 'https://www.googleapis.com/auth/calendar') {
+  const _gToken = _gTokens[scope];
   if (_gToken && _gToken.exp > Date.now() + 60e3) return _gToken.token;
   const iat = Math.floor(Date.now() / 1000);
   const enc = o => b64url(new TextEncoder().encode(JSON.stringify(o)));
   const unsigned = enc({ alg: 'RS256', typ: 'JWT' }) + '.' + enc({
-    iss: env.GOOGLE_SA_EMAIL, scope: 'https://www.googleapis.com/auth/calendar',
+    iss: env.GOOGLE_SA_EMAIL, scope,
     aud: 'https://oauth2.googleapis.com/token', iat, exp: iat + 3600,
   });
   const pem = String(env.GOOGLE_SA_KEY).replace(/\\n/g, '\n').replace(/-----[^-]+-----/g, '').replace(/\s+/g, '');
@@ -706,8 +715,92 @@ async function googleToken(env) {
   });
   if (!r.ok) throw new Error('Google token exchange failed: ' + (await r.text()));
   const t = await r.json();
-  _gToken = { token: t.access_token, exp: Date.now() + t.expires_in * 1000 };
-  return _gToken.token;
+  _gTokens[scope] = { token: t.access_token, exp: Date.now() + t.expires_in * 1000 };
+  return t.access_token;
+}
+
+// ── GOOGLE DOCS & SHEETS (shared drive) ──────────────────────
+// Project Docs and Budget / Ads Sheets are made and updated by the same service account,
+// in a shared drive it belongs to (DRIVE_FOLDER_ID: the shared drive, or a folder in it).
+// So anyone on the team can update any of them, and a file's link never changes.
+// Files made earlier in someone's own Drive work too once moved into that shared drive
+// (moving keeps the link).
+const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive';
+const NOT_IN_DRIVE = what => new HttpError(409, `The app can't open this ${what} yet. In Google Drive, move it into the shared drive the app uses (its link stays the same), then try again.`, { code: 'not_shared' });
+
+async function gapi(env, method, url, { json: payload, body, headers } = {}) {
+  const r = await fetch(url, { method, body: payload ? JSON.stringify(payload) : body,
+    headers: { Authorization: 'Bearer ' + await googleToken(env, DRIVE_SCOPE), ...(payload ? { 'Content-Type': 'application/json' } : {}), ...headers } });
+  const data = r.status === 204 ? {} : await r.json().catch(() => ({}));
+  if (r.ok) return data;
+  const msg = data.error?.message || `HTTP ${r.status}`;
+  if (/has not been used|is disabled|SERVICE_DISABLED/i.test(msg)) throw new HttpError(503, 'A Google API the app needs isn’t turned on yet: ' + msg.slice(0, 160));
+  throw Object.assign(new HttpError(r.status === 404 || r.status === 403 ? 404 : 502, 'Google said: ' + msg.slice(0, 200)), { gStatus: r.status });
+}
+
+function driveReady(env) {
+  if (!(env.DRIVE_FOLDER_ID && env.GOOGLE_SA_EMAIL && env.GOOGLE_SA_KEY)) throw new HttpError(400, 'The shared drive for project files isn’t set up yet.');
+}
+
+// The project Doc: the browser builds the HTML (same as before); Google converts it on upload.
+async function saveProjectDoc(projectId, b, env, { create = false } = {}) {
+  driveReady(env);
+  const p = await getRow(TABLES.projects, projectId, env);
+  if (!p) throw new HttpError(404, 'Project not found');
+  const html = String(b.html || ''), name = String(b.name || `${p.artist} — ${p.title} (Project Doc)`).slice(0, 200);
+  if (!html) throw new HttpError(400, 'Nothing to write');
+  const multipart = meta => `--fpdoc\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--fpdoc\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n${html}\r\n--fpdoc--`;
+  const headers = { 'Content-Type': 'multipart/related; boundary=fpdoc' };
+  if (p.doc_id && !create) {
+    try {
+      const f = await gapi(env, 'PATCH', `https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(p.doc_id)}?uploadType=multipart&supportsAllDrives=true&fields=id,webViewLink`, { body: multipart({ name }), headers });
+      return { doc_id: f.id, doc_url: f.webViewLink, created: false };
+    } catch (e) { if (e.gStatus === 404 || e.gStatus === 403) throw NOT_IN_DRIVE('Google Doc'); throw e; }
+  }
+  const f = await gapi(env, 'POST', 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id,webViewLink',
+    { body: multipart({ name, mimeType: 'application/vnd.google-apps.document', parents: [env.DRIVE_FOLDER_ID] }), headers });
+  // Anyone at the company can open it from the link (the app is where it's edited).
+  if (env.ALLOWED_DOMAIN) await gapi(env, 'POST', `https://www.googleapis.com/drive/v3/files/${f.id}/permissions?supportsAllDrives=true&sendNotificationEmail=false`,
+    { json: { type: 'domain', domain: env.ALLOWED_DOMAIN, role: 'reader' } }).catch(() => {});
+  await env.DB.prepare('UPDATE projects SET doc_id = ?, doc_url = ? WHERE id = ?').bind(f.id, f.webViewLink, p.id).run();
+  return { doc_id: f.id, doc_url: f.webViewLink, created: true };
+}
+
+// A Budget or Ads Sheet, from the spec the browser builds (one tab: title, frozen rows,
+// column widths, rows with live formulas). Updating rewrites that tab in place.
+async function saveProjectSheet(projectId, b, env, { create = false } = {}) {
+  driveReady(env);
+  const p = await getRow(TABLES.projects, projectId, env);
+  if (!p) throw new HttpError(404, 'Project not found');
+  const key = { budget: 'budget_sheet', ads: 'ads_sheet' }[b.kind];
+  if (!key) throw new HttpError(400, 'Unknown sheet');
+  const spec = b.spec || {}, tab0 = spec.sheets?.[0] || {}, grid = tab0.data?.[0] || {};
+  const title = String(spec.properties?.title || `${p.artist} — ${p.title}`).slice(0, 200);
+  const rows = grid.rowData || [];
+  const S = id => `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(id)}`;
+  const existing = (p.data || {})[key];
+  if (existing?.id && existing.tab != null && !create) {
+    try {
+      await gapi(env, 'POST', S(existing.id) + ':batchUpdate', { json: { requests: [
+        { updateCells: { range: { sheetId: existing.tab }, fields: 'userEnteredValue,userEnteredFormat' } },
+        { updateCells: { start: { sheetId: existing.tab, rowIndex: 0, columnIndex: 0 }, rows, fields: 'userEnteredValue,userEnteredFormat' } },
+        { updateSpreadsheetProperties: { properties: { title }, fields: 'title' } },
+      ] } });
+      return { id: existing.id, tab: existing.tab, url: existing.url, created: false };
+    } catch (e) { if (e.gStatus === 404 || e.gStatus === 403) throw NOT_IN_DRIVE('Google Sheet'); throw e; }
+  }
+  // Made through Drive so it lands in the shared drive (a service account has no Drive of its own).
+  const f = await gapi(env, 'POST', 'https://www.googleapis.com/drive/v3/files?supportsAllDrives=true&fields=id,webViewLink',
+    { json: { name: title, mimeType: 'application/vnd.google-apps.spreadsheet', parents: [env.DRIVE_FOLDER_ID] } });
+  const sheetId = (await gapi(env, 'GET', S(f.id) + '?fields=sheets.properties.sheetId')).sheets?.[0]?.properties?.sheetId ?? 0;
+  const gp = tab0.properties?.gridProperties || {};
+  await gapi(env, 'POST', S(f.id) + ':batchUpdate', { json: { requests: [
+    { updateSheetProperties: { properties: { sheetId, title: tab0.properties?.title || 'Sheet1', gridProperties: { frozenRowCount: gp.frozenRowCount || 0, frozenColumnCount: gp.frozenColumnCount || 0 } },
+      fields: 'title,gridProperties.frozenRowCount,gridProperties.frozenColumnCount' } },
+    { updateCells: { start: { sheetId, rowIndex: 0, columnIndex: 0 }, rows, fields: 'userEnteredValue,userEnteredFormat' } },
+    ...(grid.columnMetadata || []).map((c, i) => ({ updateDimensionProperties: { range: { sheetId, dimension: 'COLUMNS', startIndex: i, endIndex: i + 1 }, properties: { pixelSize: c.pixelSize }, fields: 'pixelSize' } })),
+  ] } });
+  return { id: f.id, tab: sheetId, url: f.webViewLink, created: true };
 }
 
 function calId(env, kind) { return kind === 'release' ? env.CAL_RELEASES_ID : env.CAL_INTERNAL_ID; }
