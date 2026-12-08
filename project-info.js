@@ -1212,6 +1212,7 @@
     const right = [
       art ? `<p style="margin:0 0 8pt 0"><img src="${esc(art)}" width="${oneSheet ? 140 : 200}" height="${oneSheet ? 140 : 200}" alt="Album art"></p>` : '',
       oneSheet ? '' : block('Details', facts.length ? tight(facts.map(([l, v]) => `${muted(l)}${gap}${v}`)) : ''),
+      block('Assets', assets.length && !oneSheet ? tight(assets.map(([n, u]) => a(u, n))) : ''),
       oneSheet ? block('Formats', tight(formats.map(f => `${esc(f.format || 'Release')}${f.title && f.title !== p.title ? ' — ' + esc(f.title) : ''}${f.release_date && f.release_date !== p.release_date ? dot + date(f.release_date) : ''}${f.catalog || f.upc ? dot + muted([f.catalog, f.upc && 'UPC ' + f.upc].filter(Boolean).map(esc).join(' · ')) : ''}`)))
         + block('Tracklist', tracks.length ? para(tracks.map((t, i) => `${muted(String(i + 1))}&nbsp;${esc(t.song).replace(/ /g, '&nbsp;')}`).join(' &nbsp; ')) : '')
         + block('Focus tracks', has(d.focus_tracks) ? para(esc(d.focus_tracks)) : '')
@@ -1219,7 +1220,6 @@
         + block('Press', has(quotes) ? para(`<i>${linkify(quotes)}</i>`) : '') :
       block('Formats', lines(formats.map(f => `${esc(f.format || 'Release')}${f.title && f.title !== p.title ? ' — ' + esc(f.title) : ''}${f.release_date && f.release_date !== p.release_date ? dot + date(f.release_date) : ''}${f.catalog ? '<br>' + muted(esc(f.catalog) + (f.upc ? ' · UPC ' + esc(f.upc) : '')) : f.upc ? '<br>' + muted('UPC ' + esc(f.upc)) : ''}`))),
       oneSheet ? '' : block('Smart links', smart.length ? tight(smart.map(x => a(x.url, x.label || 'Smart link'))) : ''),
-      block('Assets', assets.length && !oneSheet ? tight(assets.map(([n, u]) => a(u, n))) : ''),
     ].join('');
 
     let contacts = [has(p.pm) && `${esc(p.pm)}${dot}Project manager`,
