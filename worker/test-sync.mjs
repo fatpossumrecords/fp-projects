@@ -40,6 +40,7 @@ globalThis.fetch = async (url, opts = {}) => {
       return J({ sheets: [{ properties: { sheetId: 0 } }] });
     }
     if (/\/permissions$/.test(u.pathname)) { drive.perms.push(JSON.parse(opts.body)); return J({ id: 'perm' }); }
+    if (!opts.method || opts.method === 'GET') return fid === 'SHARED' ? J({ id: 'SHARED', name: 'Project Planner', capabilities: { canAddChildren: true, canEdit: true } }) : J({ error: { message: 'File not found' } }, 404);
     if (opts.method === 'PATCH') {
       if (!drive.files.has(fid)) return J({ error: { message: 'File not found' } }, 404);
       drive.files.get(fid).body = opts.body; return J({ id: fid, webViewLink: 'https://docs.google.com/document/d/' + fid + '/edit' });
@@ -335,6 +336,9 @@ const dp9 = await A('POST', '/api/projects', { artist: 'Drive Band', title: 'Doc
 const off = await A('POST', `/api/projects/${dp9.id}/gdoc`, { html: '<p>hi</p>' });
 ok(off.error && /shared drive/i.test(off.error), 'drive: refused until the shared drive is set up');
 env.DRIVE_FOLDER_ID = 'SHARED'; env.ALLOWED_DOMAIN = 'fatpossum.com';
+ok((await A('GET', '/api/bootstrap')).sources.shared_drive === false, 'drive: the app keeps the old buttons until the shared drive check passes');
+await worker.scheduled({}, env, ctx); while (waits.length) await waits.shift();
+ok((await A('GET', '/api/sync/log')).some(l => /shared drive check: drive ok: "Project Planner", can add files: true · sheets api ok/.test(l.msg)), 'drive: the check is logged');
 ok((await A('GET', '/api/bootstrap')).sources.shared_drive === true, 'drive: the app is told the shared drive is ready');
 const d1 = await A('POST', `/api/projects/${dp9.id}/gdoc`, { html: '<p>v1</p>', name: 'Drive Band — Docs (Project Doc)' });
 ok(d1.created && drive.files.get(d1.doc_id)?.parents?.[0] === 'SHARED' && (await A('GET', '/api/projects/' + dp9.id)).doc_id === d1.doc_id, 'drive: a new Doc is made in the shared drive and saved on the project');

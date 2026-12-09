@@ -88,6 +88,7 @@ export default {
     ctx.waitUntil(runCalendarSync(env));
     // Scheduled Chartmetric pulls are paused (they used up the API credits); manual lookups still work.
     if (env.CHARTMETRIC_SCHEDULED === 'true') ctx.waitUntil(scheduledChartmetric(env));
+    ctx.waitUntil(checkSharedDrive(env));
   },
 };
 
@@ -349,6 +350,9 @@ async function bootstrap(user, env) {
   ]);
   const s = {};
   for (const r of settings.results) { try { s[r.key] = JSON.parse(r.value); } catch { /* skip bad row */ } }
+  // The app writes Docs / Sheets through the shared drive only once checkSharedDrive has passed.
+  const driveOk = !!(env.DRIVE_FOLDER_ID && env.GOOGLE_SA_EMAIL && env.GOOGLE_SA_KEY
+    && await env.DB.prepare('SELECT 1 FROM sync_state WHERE key = ?').bind('drive_check:' + env.DRIVE_FOLDER_ID).first());
   return {
     me: user,
     settings: s,
@@ -358,7 +362,7 @@ async function bootstrap(user, env) {
     playlists: playlists.results,
     calendar: { releases: env.CAL_RELEASES_ID || null, internal: env.CAL_INTERNAL_ID || null },
     sources: { chartmetric: !!env.CHARTMETRIC_REFRESH_TOKEN, youtube: !!env.YOUTUBE_API_KEY, spotify: !!(env.SPOTIFY_CLIENT_ID && env.SPOTIFY_CLIENT_SECRET),
-      shared_drive: !!(env.DRIVE_FOLDER_ID && env.GOOGLE_SA_EMAIL && env.GOOGLE_SA_KEY) },
+      shared_drive: driveOk },
   };
 }
 
@@ -736,6 +740,26 @@ async function gapi(env, method, url, { json: payload, body, headers } = {}) {
   const msg = data.error?.message || `HTTP ${r.status}`;
   if (/has not been used|is disabled|SERVICE_DISABLED/i.test(msg)) throw new HttpError(503, 'A Google API the app needs isn’t turned on yet: ' + msg.slice(0, 160));
   throw Object.assign(new HttpError(r.status === 404 || r.status === 403 ? 404 : 502, 'Google said: ' + msg.slice(0, 200)), { gStatus: r.status });
+}
+
+// Once per shared-drive setting: can the app's account see the drive, and are the Drive and
+// Sheets APIs on? Read-only; the result goes to the sync log (Settings → Google Calendar).
+async function checkSharedDrive(env) {
+  if (!(env.DRIVE_FOLDER_ID && env.GOOGLE_SA_EMAIL && env.GOOGLE_SA_KEY)) return;
+  const key = 'drive_check:' + env.DRIVE_FOLDER_ID;
+  if (await env.DB.prepare('SELECT 1 FROM sync_state WHERE key = ?').bind(key).first()) return;
+  const out = [];
+  try {
+    const f = await gapi(env, 'GET', `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(env.DRIVE_FOLDER_ID)}?supportsAllDrives=true&fields=id,name,capabilities(canAddChildren,canEdit)`);
+    out.push(`drive ok: "${f.name}", can add files: ${!!f.capabilities?.canAddChildren}`);
+  } catch (e) { out.push('drive: ' + e.message); }
+  try {
+    await gapi(env, 'GET', 'https://sheets.googleapis.com/v4/spreadsheets/fp-projects-api-check');
+    out.push('sheets api ok');
+  } catch (e) { out.push(e.gStatus === 404 ? 'sheets api ok' : 'sheets: ' + e.message); }
+  const good = out.every(x => /ok/.test(x) && !/false/.test(x));
+  await logSync(env, good ? 'info' : 'warn', 'shared drive check: ' + out.join(' · '));
+  if (good) await env.DB.prepare('INSERT OR REPLACE INTO sync_state (key, value) VALUES (?, ?)').bind(key, now()).run();
 }
 
 function driveReady(env) {

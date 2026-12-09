@@ -22,6 +22,8 @@ CAL_RELEASES_SHARED = "true"   # shared company calendar: the app only touches e
 # Internal dates go to the same PRIMARY calendar, but only the ones ticked "Google Cal".
 CAL_INTERNAL_ID  = "fatpossum.com_nd70ikinqpc3d0ujh1juu06480@group.calendar.google.com"
 CAL_INTERNAL_SHARED = "true"
+# Shared drive where the app's own Google account makes and updates project Docs / Sheets.
+DRIVE_FOLDER_ID  = "0APknwuItf9dqUk9PVA"
 
 # Secrets (npx wrangler secret put NAME):
 #   SESSION_SECRET   any long random string
